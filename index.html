@@ -181,8 +181,20 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
 <main>
 <!-- Einrichtung -->
 <section class="view" id="vSetup">
+  <div class="panel" id="standaloneWarn" hidden style="border-color:var(--a3)">
+    <h2>📱 Bitte als Lesezeichen öffnen</h2>
+    <p>Du hast die Seite als <b>Web-App</b> vom Home-Bildschirm geöffnet. Dort kann sich das iPhone die Spotify-Anmeldung nicht merken – deshalb kommt diese Seite jedes Mal wieder.</p>
+    <ol class="steps">
+      <li>Dieses Icon vom Home-Bildschirm löschen.</li>
+      <li>Die Seite in <b>Safari</b> öffnen: <code class="redir"></code></li>
+      <li>Einmal „Mit Spotify verbinden“.</li>
+      <li>Teilen-Symbol → <b>Zum Home-Bildschirm</b> → Schalter <b>„Als Web-App öffnen“ ausschalten</b> → Hinzufügen.</li>
+    </ol>
+  </div>
   <div class="panel">
     <h2>🎧 Einrichtung (einmalig)</h2>
+    <p id="setupFixed" hidden>Einmal bei Spotify anmelden und zustimmen – danach merkt sich die Seite die Verbindung.</p>
+    <div id="setupOwn">
     <p class="warn" id="httpsWarn" hidden>Achtung: Diese Seite läuft nicht über https. Die Spotify-Anmeldung klappt nur, wenn die Seite online liegt (z. B. GitHub Pages) – siehe Hilfe.</p>
     <ol class="steps">
       <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, melde dich mit deinem Spotify-Konto an und tippe auf <b>Create app</b>.</li>
@@ -191,8 +203,9 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
       <li>In der App auf <b>Settings</b> gehen, die <b>Client ID</b> kopieren und hier einfügen:</li>
     </ol>
     <input type="text" id="cidSetup" class="grow" style="width:100%" placeholder="Client ID (32 Zeichen)" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
     <div class="actions"><button class="btn primary big" data-act="connect">Mit Spotify verbinden</button></div>
-    <p class="hint">Die Client ID wird nur auf diesem Gerät gespeichert.</p>
+    <p class="hint" id="setupHint">Die Client ID wird nur auf diesem Gerät gespeichert.</p>
   </div>
 </section>
 
@@ -371,13 +384,14 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
     <li>Oben rechts <b>+</b> → <b>New repository</b>, Name z. B. <code>hitzeitreise</code>, <b>Public</b>, <b>Create repository</b>.</li>
     <li><b>uploading an existing file</b> (bzw. Add file → Upload files) → diese Datei <code>index.html</code> hochladen → <b>Commit changes</b>.</li>
     <li><b>Settings</b> → <b>Pages</b> → Branch <b>main</b>, Ordner <b>/ (root)</b> → <b>Save</b>. Nach ca. 1 Minute läuft die Seite unter <code>https://DEINNAME.github.io/hitzeitreise/</code>.</li>
-    <li>Diese Adresse öffnen und die Einrichtung durchgehen. Tipp: Als Lesezeichen bzw. „Zum Home-Bildschirm“ speichern.</li>
+    <li>Diese Adresse in Safari öffnen und „Mit Spotify verbinden“. Fürs Icon: Teilen → „Zum Home-Bildschirm“ und dabei <b>„Als Web-App öffnen“ ausschalten</b> – sonst merkt sich das iPhone die Anmeldung nicht.</li>
   </ol>
   <h3>⚠️ Probleme</h3>
   <ul>
     <li><b>„INVALID_CLIENT: Invalid redirect URI“</b>: Die Redirect-URI im Spotify-Dashboard muss exakt so lauten wie unter Einstellungen angezeigt (mit Schrägstrich am Ende).</li>
     <li><b>Keine Songs gefunden</b>: Anderes Genre wählen oder Zeitraum vergrößern. Bei einem Interpreten evtl. „Gespielte Songs vergessen“ (Einstellungen).</li>
-    <li><b>Abmeldung/Fehler 401</b>: In den Einstellungen „Neu verbinden“.</li>
+    <li><b>Fragt bei jedem Öffnen nach Spotify (iPhone)</b>: Das Icon wurde als Web-App angelegt. Icon löschen und in Safari neu hinzufügen, dabei „Als Web-App öffnen“ ausschalten.</li>
+    <li><b>Abmeldung/Fehler 401</b>: Die Seite verbindet sich normalerweise selbst neu, sonst in den Einstellungen „Neu verbinden“.</li>
   </ul>
 </div></div>
 
@@ -451,6 +465,10 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 const NOW_YEAR=new Date().getFullYear();
 const BASE=location.origin+location.pathname.replace(/index\.html?$/,'');
 const SCOPES='user-read-playback-state user-modify-playback-state';
+const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
+const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const IOS_WEBAPP=IS_IOS&&(navigator.standalone===true||!!(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+const SECURE=location.protocol==='https:'||/^(127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const LS={
   get(k,d){try{const v=localStorage.getItem('hz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem('hz_'+k,JSON.stringify(v))}catch(e){}},
@@ -489,7 +507,7 @@ let timeline=LS.get('timeline',[]);
 let played=LS.get('played',[]); let playedSet=new Set(played);
 let cards=LS.get('cards',[]);
 let deviceId=LS.get('device',null), devices=[];
-let clientId=LS.get('clientId','');
+let clientId=LS.get('clientId','')||FIXED_CLIENT_ID;
 let token=LS.get('token',null);
 let round=null, stage='idle', tickTimer=null, busy=false;
 
@@ -527,7 +545,11 @@ class ApiErr extends Error{constructor(m,status,reason){super(m);this.status=sta
 function b64url(bytes){let s='';bytes.forEach(b=>s+=String.fromCharCode(b));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
 function randStr(n){const a=new Uint8Array(n);crypto.getRandomValues(a);return b64url(a).slice(0,n)}
 
+function autoOk(){try{const t=+sessionStorage.getItem('hz_auto')||0;if(Date.now()-t<120000)return false;sessionStorage.setItem('hz_auto',String(Date.now()));return true}catch(e){return false}}
+function autoLogin(){if(!token&&clientId&&SECURE&&!IOS_WEBAPP&&!LS.get('noAuto',false)&&autoOk()){toast('Verbinde mit Spotify…');setTimeout(login,700);return true}return false}
 async function login(){
+  if(/^#k=/.test(location.hash))LS.set('pendingHash',location.hash);
+  LS.del('noAuto');
   const cid=($('#cidSetup').value||$('#cidSet').value||clientId||'').trim();
   if(!/^[0-9a-f]{32}$/i.test(cid)){toast('Bitte eine gültige Client ID (32 Zeichen) eintragen.',true);return}
   clientId=cid;LS.set('clientId',clientId);
@@ -581,7 +603,7 @@ async function api(path,opt={}){
 function handleErr(e){
   console.error(e);let m=(e&&e.message)||String(e);
   if(e instanceof ApiErr){
-    if(e.status===401)m='Spotify-Verbindung fehlt oder ist abgelaufen – bitte in den Einstellungen ⚙️ „Neu verbinden“.';
+    if(e.status===401){m='Spotify-Verbindung fehlt oder ist abgelaufen – bitte in den Einstellungen ⚙️ „Neu verbinden“.';if(!token&&autoLogin())return}
     else if(e.status===403)m=e.reason==='PREMIUM_REQUIRED'?'Dafür ist Spotify Premium nötig.':'Spotify verweigert den Zugriff (403): '+m;
     else if(e.status===404&&(e.reason==='NO_ACTIVE_DEVICE'||/device/i.test(m))){m='Kein aktives Spotify-Gerät. Spotify-App öffnen, kurz einen Song starten und dann hier das Gerät wählen.';deviceId=null;openDevices()}
   }else if(e&&e.name==='TypeError')m='Netzwerkfehler – bist du online?';
@@ -1086,7 +1108,7 @@ document.addEventListener('click',async ev=>{
     case 'close':closeModal(el.closest('.modal'));break;
     case 'copyRedir':try{await navigator.clipboard.writeText(BASE);toast('Adresse kopiert ✓')}catch(e){toast('Bitte manuell kopieren: '+BASE)}break;
     case 'connect':login();break;
-    case 'logout':token=null;LS.del('token');fillSettings();toast('Von Spotify getrennt');show('vSetup');closeModal($('#mSettings'));break;
+    case 'logout':token=null;LS.del('token');LS.set('noAuto',true);fillSettings();toast('Von Spotify getrennt');show('vSetup');closeModal($('#mSettings'));break;
     case 'forgetPlayed':played=[];playedSet=new Set();LS.set('played',played);fillSettings();toast('Gespielte Songs vergessen');break;
     case 'addPlayer':players.push({id:uid(),name:'Spieler '+(players.length+1),score:0});savePlayers();renderLobby();
       setTimeout(()=>{const ins=$$('#plist input');const l=ins[ins.length-1];if(l){l.focus();l.select()}},50);break;
@@ -1160,7 +1182,7 @@ window.addEventListener('afterprint',()=>{$('#printArea').innerHTML=''});
 /* ===================== Start ===================== */
 function route(){
   const m=location.hash.match(/^#k=([A-Za-z0-9]{22})(?:\.(\d{4}))?/);
-  if(!token){if(m)LS.set('pendingHash',location.hash);show('vSetup');return}
+  if(!token){if(m)LS.set('pendingHash',location.hash);show('vSetup');autoLogin();return}
   if(m){openCard(m[1],m[2]?+m[2]:null);return}
   if(view!=='vGame')show('vLobby');
 }
@@ -1168,8 +1190,11 @@ window.addEventListener('hashchange',route);
 (async function init(){
   $$('.redir').forEach(c=>c.textContent=BASE);
   $('#cidSetup').value=clientId;
-  const secure=location.protocol==='https:'||/^(127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  $('#httpsWarn').hidden=secure;
+  $('#httpsWarn').hidden=SECURE;
+  $('#standaloneWarn').hidden=!IOS_WEBAPP;
+  $('#setupOwn').hidden=!!clientId;$('#setupFixed').hidden=!clientId;
+  if(clientId)$('#setupHint').textContent='Andere Spotify-App (Client ID) nutzen: ⚙️ Einstellungen.';
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}catch(e){}
   try{await handleRedirect()}catch(e){handleErr(e)}
   route();
 })();
