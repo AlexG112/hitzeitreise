@@ -82,8 +82,8 @@ input[type=number]{width:100px}
 @keyframes eq{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
 .tipbar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:14px 0 8px;color:var(--mut);font-size:14px;text-align:left}
 .tips{display:flex;flex-direction:column;gap:8px;text-align:left}
-.tip{background:rgba(255,210,63,.08);border:1px solid rgba(255,210,63,.35);border-radius:14px;padding:10px 12px;animation:fade .35s}
-.tip.new{box-shadow:0 0 0 2px var(--a3)}
+.tip{background:rgba(255,210,63,.08);border:1px solid rgba(255,210,63,.35);border-radius:14px;padding:10px 12px}
+.tip.new{box-shadow:0 0 0 2px var(--a3);animation:fade .35s}
 .tip .ti{font-weight:700;margin-right:6px}
 .mask{display:inline-flex;flex-wrap:wrap;gap:3px 3px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:18px;font-weight:700;vertical-align:middle}
 .mask .ml{min-width:.72em;text-align:center;border-bottom:2px solid var(--a3)}
@@ -377,7 +377,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
   <h3>🎧 Ausschnitt oder ganzer Song</h3>
   <p>In den Einstellungen wählbar. Standard: <b>Ausschnitt von 30 Sekunden</b> ab einer zufälligen Stelle (0:30–1:00). Der Ausschnitt wiederholt sich, bis du aufdeckst – danach läuft der Song normal weiter. Wichtig: Dafür muss diese Seite offen und der Bildschirm an bleiben (Einstellung „Bildschirm anlassen“), sonst läuft der Song einfach weiter.</p>
   <h3>💡 Tipp-Modus</h3>
-  <p>In den Einstellungen an-/ausschaltbar. Nach der Startzeit (Standard 30 s) kommt alle 10 s ein neuer Tipp: Jahrzehnt → Anfangsbuchstabe / Lücken → unscharfes Cover → Jahresspanne → mehr Buchstaben → deutlicheres Cover. Welche Tipps kommen, hängt davon ab, was gesucht ist. Mit „💡 Tipp jetzt“ sofort den nächsten Tipp holen.</p>
+  <p>In den Einstellungen an-/ausschaltbar. Nach der Startzeit (Standard 30 s) kommt alle 10 s ein neuer Tipp. Jede Tipp-Art hat <b>eine Box, die sich immer weiter füllt</b>: 📅 Jahr (erst Jahrzehnt, dann 5-Jahres-Spanne), 🎤 Interpret bzw. 🎵 Titel (erst nur die Lücken, dann Wortanfänge, dann nach und nach weitere Buchstaben), 🖼️ Cover (wird Schritt für Schritt schärfer). Die zuletzt geänderte Box leuchtet gelb. Welche Boxen kommen, hängt davon ab, was gesucht ist. Mit „💡 Tipp jetzt“ sofort den nächsten Tipp holen.</p>
   <h3>🔊 Abspielgerät</h3>
   <ul>
     <li>Die Musik kommt aus deiner <b>Spotify-App</b> (auf diesem oder einem anderen Gerät, auch Bluetooth-Box, Fernseher oder Smart-Speaker mit Spotify Connect).</li>
@@ -479,7 +479,7 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 const NOW_YEAR=new Date().getFullYear();
 const BASE=location.origin+location.pathname.replace(/index\.html?$/,'');
 const SCOPES='user-read-playback-state user-modify-playback-state';
-const APP_VERSION='06.12.2026 · 16:10';
+const APP_VERSION='06.12.2026 · 16:30';
 const MARKET='DE'; // Land für Songsuche (braucht keine extra Spotify-Berechtigung)
 const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
 const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -879,8 +879,8 @@ async function nextSong(){
     await playTrack(t.id,pos);
     startLoop(pos);
     const info=trackInfo(t,yearOf(t.album.release_date));
-    round=Object.assign(info,{genre:t._genre,start:Date.now(),pausedMs:0,pausedAt:null,tipsShown:0,tipHtml:[],pending:{},span:randInt(0,4),seek:settings.seek});
-    const r=round;
+    round=Object.assign(info,{genre:t._genre,start:Date.now(),pausedMs:0,pausedAt:null,tipsShown:0,pending:{},span:randInt(0,4),seek:settings.seek});
+    const r=round;r.plan=buildPlan(r);
     r.yearP=verifyYear(t).then(y=>{r.year=y;return y}).catch(()=>r.year);
     setStage('play');startTick();
   }catch(e){if(e&&typeof e==='object'&&!e.step)e.step=step;handleErr(e);setStage(round&&round.revealed?'reveal':'idle')}
@@ -889,7 +889,7 @@ async function nextSong(){
 function renderPlay(){
   $('#seekLine').textContent='🎯 Gesucht: '+(SEEK_LABEL[(round&&round.seek)||settings.seek]||SEEK_LABEL.beides);
   $('#tipArea').hidden=!settings.tips;
-  $('#tips').innerHTML=(round&&round.tipHtml||[]).slice().reverse().join('');
+  renderTips();
   updatePauseUi();tick();
 }
 function updatePauseUi(){
@@ -906,9 +906,10 @@ function tick(){
   if(!settings.tips)return;
   const st=Math.max(0,+settings.tipStart||0),ev=Math.max(3,+settings.tipEvery||10);
   const due=e<st?0:1+Math.floor((e-st)/ev);
-  while(round.tipsShown<Math.min(due,tipsOf(round).length))addTip();
+  const total=(round.plan||[]).length;
+  while(round.tipsShown<Math.min(due,total))addTip();
   const info=$('#tipInfo');
-  if(round.tipsShown>=tipsOf(round).length)info.textContent='💡 Alle Tipps verbraucht';
+  if(round.tipsShown>=total)info.textContent='💡 Alle Tipps verbraucht';
   else{const nextAt=st+round.tipsShown*ev;const left=Math.max(0,Math.ceil(nextAt-e));info.textContent=round.tipsShown===0&&e<st?`💡 Erster Tipp in ${left} s`:`💡 Nächster Tipp in ${left} s`}
 }
 function mask(s,show){
@@ -920,29 +921,52 @@ function mask(s,show){
   }
   return `<span class="mask">${h}</span>`;
 }
-const coverTip=(r,blur,txt)=>r.cover?`<span class="ti">🖼️ ${txt}</span><img src="${esc(r.cover)}" style="filter:blur(${blur}px)" alt="">`:`<span class="ti">🖼️</span>Kein Cover verfügbar`;
 const SEEK_LABEL={interpret:'Interpret',titel:'Titel',beides:'Interpret & Titel'};
-const T_DEC=r=>`<span class="ti">📅 Jahrzehnt:</span>${decLabel(r.year)}`;
-const T_SPAN=r=>{const lo=r.year-r.span;return `<span class="ti">📅 Erschienen</span>zwischen ${lo} und ${lo+4}`};
-const T_COV1=r=>coverTip(r,22,'Cover (sehr unscharf)'), T_COV2=r=>coverTip(r,6,'Cover (deutlicher)');
-const T_A1=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>k===0)}`;
-const T_A2=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>first||k%2===0)}`;
-const T_A3=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>first||k%3!==2)}`;
-const T_T1=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,()=>false)}`;
-const T_T2=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,(k,first)=>first)}`;
-const T_T3=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,(k,first)=>first||k%2===0)}`;
-const TIPSETS={
-  beides:[T_DEC,T_A1,T_T1,T_COV1,T_SPAN,T_A2,T_T2,T_COV2],
-  interpret:[T_DEC,T_A1,T_COV1,T_SPAN,T_A2,T_COV2,T_A3],   // verrät nie den Titel
-  titel:[T_DEC,T_T1,T_COV1,T_SPAN,T_T2,T_COV2,T_T3],       // verrät nie den Interpreten
-};
-const tipsOf=r=>TIPSETS[(r&&r.seek)||settings.seek]||TIPSETS.beides;
+const COVER_BLUR=[26,18,12,8,5,3];
+/* Stufen, in denen Buchstaben aufgedeckt werden: erst Wortanfänge, dann nach und nach zufällig weitere */
+function letterSteps(s){
+  const firsts=[],rest=[];let k=0,ws=true;
+  for(const ch of String(s)){
+    if(/[\p{L}\p{N}]/u.test(ch)){(ws?firsts:rest).push(k);k++;ws=false}
+    else ws=(ch===' '||/[-\/(&.]/.test(ch));
+  }
+  for(let i=rest.length-1;i>0;i--){const j=randInt(0,i);[rest[i],rest[j]]=[rest[j],rest[i]]}
+  const chunk=Math.max(1,Math.ceil(k*0.15)),steps=[firsts];
+  for(let i=0;i<rest.length;i+=chunk)steps.push(rest.slice(i,i+chunk));
+  return steps;
+}
+/* Ablauf der Tipps je Runde – jede Art hat EINE Box, die immer weiter aufgedeckt wird */
+function buildPlan(r){
+  const sk=r.seek||'beides';
+  r.tA={steps:letterSteps(r.mainArtist),lvl:-1,shown:new Set()};
+  r.tT={steps:letterSteps(r.title),lvl:-1,shown:new Set()};
+  r.tC={lvl:-1};r.tY={lvl:-1};r.lastTip=null;
+  const q={A:sk!=='titel'?r.tA.steps.length+1:0,T:sk!=='interpret'?r.tT.steps.length+1:0,C:r.cover?COVER_BLUR.length:0,Y:1};
+  const pat=sk==='interpret'?['A','C','A','Y']:sk==='titel'?['T','C','T','Y']:['A','T','C','A','T','Y'];
+  const plan=['Y'];let g=0;
+  while((q.A||q.T||q.C||q.Y)&&g++<500)for(const k of pat)if(q[k]>0){plan.push(k);q[k]--}
+  return plan;
+}
+function applyTip(r,k){
+  if(k==='A'||k==='T'){const t=k==='A'?r.tA:r.tT;t.lvl++;if(t.lvl>0)(t.steps[t.lvl-1]||[]).forEach(i=>t.shown.add(i))}
+  else if(k==='C')r.tC.lvl++;
+  else if(k==='Y')r.tY.lvl++;
+  r.lastTip=k;
+}
+function tipBoxes(r){
+  if(!r||!r.tA)return '';
+  const out=[],box=(k,h)=>out.push(`<div class="tip${r.lastTip===k?' new':''}">${h}</div>`);
+  if(r.tY.lvl>=0){const lo=r.year-r.span;box('Y',`<span class="ti">📅 Jahr:</span>${r.tY.lvl===0?decLabel(r.year):`zwischen ${lo} und ${lo+4}`}`)}
+  if(r.tA.lvl>=0)box('A',`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,k=>r.tA.shown.has(k))}`);
+  if(r.tT.lvl>=0)box('T',`<span class="ti">🎵 Titel:</span>${mask(r.title,k=>r.tT.shown.has(k))}`);
+  if(r.tC.lvl>=0)box('C',`<span class="ti">🖼️ Cover</span><img src="${esc(r.cover)}" style="filter:blur(${COVER_BLUR[Math.min(r.tC.lvl,COVER_BLUR.length-1)]}px)" alt="">`);
+  return out.join('');
+}
+function renderTips(){$('#tips').innerHTML=tipBoxes(round)}
 function addTip(){
-  if(!round||round.tipsShown>=tipsOf(round).length)return;
-  const html=`<div class="tip new">${tipsOf(round)[round.tipsShown](round)}</div>`;
-  round.tipsShown++;round.tipHtml.push(html.replace(' new',''));
-  const box=$('#tips');$$('.tip.new',box).forEach(x=>x.classList.remove('new'));
-  box.insertAdjacentHTML('afterbegin',html);
+  if(!round||!round.plan||round.tipsShown>=round.plan.length)return;
+  applyTip(round,round.plan[round.tipsShown]);round.tipsShown++;
+  renderTips();
   if(navigator.vibrate)try{navigator.vibrate(60)}catch(e){}
 }
 async function togglePause(){
