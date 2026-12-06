@@ -368,6 +368,8 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
     <li>Wer zuerst die Ziel-Punktzahl hat (Einstellungen), gewinnt.</li>
   </ol>
   <p>Punkte nachträglich korrigieren: oben im Spiel auf den Namen des Spielers tippen.</p>
+  <h3>🎧 Ausschnitt oder ganzer Song</h3>
+  <p>In den Einstellungen wählbar. Standard: <b>Ausschnitt von 30 Sekunden</b> ab einer zufälligen Stelle (0:30–1:00). Der Ausschnitt wiederholt sich, bis du aufdeckst – danach läuft der Song normal weiter. Wichtig: Dafür muss diese Seite offen und der Bildschirm an bleiben (Einstellung „Bildschirm anlassen“), sonst läuft der Song einfach weiter.</p>
   <h3>💡 Tipp-Modus</h3>
   <p>In den Einstellungen an-/ausschaltbar. Nach der Startzeit (Standard 30 s) kommt alle 10 s ein neuer Tipp: Jahrzehnt → Anfangsbuchstabe Interpret → Titel-Lücken → unscharfes Cover → Jahresspanne → mehr Buchstaben → deutlicheres Cover. Mit „💡 Tipp jetzt“ sofort den nächsten Tipp holen.</p>
   <h3>🔊 Abspielgerät</h3>
@@ -404,8 +406,10 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
   <div class="setrow"><div class="t">Erster Tipp nach<small>Sekunden ab Songstart</small></div><input type="number" id="sTipStart" min="0" max="600" inputmode="numeric"></div>
   <div class="setrow"><div class="t">Danach alle<small>Sekunden ein neuer Tipp</small></div><input type="number" id="sTipEvery" min="3" max="120" inputmode="numeric"></div>
   <div class="setrow"><div class="t">Gewonnen bei<small>Punkten (0 = ohne Ende)</small></div><input type="number" id="sTarget" min="0" max="999" inputmode="numeric"></div>
-  <div class="setrow"><div class="t">Startposition im Song</div><div class="seg" id="sStart" style="flex:0 0 210px"><button data-v="anfang">Anfang</button><button data-v="zufall">Zufällig</button></div></div>
-  <div class="setrow"><div class="t">Song wiederholen bis zum Aufdecken<small>Spotify spielt den Song in Schleife</small></div><label class="sw"><input type="checkbox" id="sRepeat"><span></span></label></div>
+  <div class="setrow"><div class="t">Abspielen<small>Ausschnitt wird bis zum Aufdecken wiederholt</small></div><div class="seg" id="sMode" style="flex:0 0 210px"><button data-v="ausschnitt">Ausschnitt</button><button data-v="ganz">Ganzer Song</button></div></div>
+  <div class="setrow" id="snipRow"><div class="t">Länge des Ausschnitts<small>Sekunden</small></div><input type="number" id="sSnip" min="5" max="300" inputmode="numeric"></div>
+  <div class="setrow"><div class="t">Startposition im Song<small>Zufällig = irgendwo zwischen 0:30 und 1:00</small></div><div class="seg" id="sStart" style="flex:0 0 210px"><button data-v="anfang">Anfang</button><button data-v="zufall">Zufällig</button></div></div>
+  <div class="setrow"><div class="t">Song wiederholen bis zum Aufdecken<small>Bei „Ganzer Song“: Spotify spielt ihn in Schleife</small></div><label class="sw"><input type="checkbox" id="sRepeat"><span></span></label></div>
   <div class="setrow"><div class="t">Jahr zusätzlich bei MusicBrainz prüfen<small>Genaueres Erscheinungsjahr (freie Musikdatenbank)</small></div><label class="sw"><input type="checkbox" id="sMb"><span></span></label></div>
   <div class="setrow"><div class="t">Bildschirm anlassen<small>Während des Spiels nicht in den Standby</small></div><label class="sw"><input type="checkbox" id="sWake"><span></span></label></div>
   <div class="setrow"><div class="t">Gespielte Songs vergessen<small id="playedInfo">Damit Songs wieder vorkommen dürfen</small></div><button class="btn small" data-act="forgetPlayed">Vergessen</button></div>
@@ -505,8 +509,10 @@ let toastT=null;
 function toast(msg,err){const t=$('#toast');t.textContent=msg;t.className='on'+(err?' err':'');clearTimeout(toastT);toastT=setTimeout(()=>t.className=err?'err':'',err?6500:3200)}
 
 /* ===================== Zustand ===================== */
-const DEFAULT_SETTINGS={tips:true,tipStart:30,tipEvery:10,target:10,startPos:'anfang',repeat:true,mb:true,wake:true};
-let settings=Object.assign({},DEFAULT_SETTINGS,LS.get('settings',{}));
+const DEFAULT_SETTINGS={v:2,tips:true,tipStart:30,tipEvery:10,target:10,startPos:'zufall',playMode:'ausschnitt',snipLen:30,repeat:true,mb:true,wake:true};
+const savedSettings=LS.get('settings',{});
+let settings=Object.assign({},DEFAULT_SETTINGS,savedSettings);
+if((savedSettings.v||1)<2){settings.v=2;settings.startPos='zufall';settings.playMode='ausschnitt';settings.snipLen=30;LS.set('settings',settings)}
 let players=LS.get('players',[{id:uid(),name:'Spieler 1',score:0},{id:uid(),name:'Spieler 2',score:0}]);
 let pick=Object.assign({genres:['pop','rock'],custom:[],artists:[],from:1960,to:NOW_YEAR,fame:'hits'},LS.get('pick',{}));
 let timeline=LS.get('timeline',[]);
@@ -653,6 +659,26 @@ async function playTrack(id,pos){
     await api('/me/player/play?'+devQ(),{method:'PUT',body});
   }
   if(settings.repeat)setRepeat('track');
+}
+/* Ausschnitt in Schleife: nach Ablauf der Länge zurück an den Anfang des Ausschnitts springen */
+const snipMs=()=>Math.max(5,Math.min(300,+settings.snipLen||30))*1000;
+function startPosFor(t){
+  const dur=(t&&t.duration_ms)||0;let pos=0;
+  if(settings.startPos==='zufall'&&dur>100000)pos=randInt(30000,Math.min(60000,dur-40000));
+  if(settings.playMode==='ausschnitt'&&dur&&pos+snipMs()>dur-1000)pos=Math.max(0,dur-snipMs()-1000);
+  return pos;
+}
+const loop={on:false,pos:0,t0:0,pausedAt:null,timer:null,busy:false};
+function startLoop(pos){stopLoop();if(settings.playMode!=='ausschnitt')return;Object.assign(loop,{on:true,pos,t0:Date.now(),pausedAt:null,busy:false});loop.timer=setInterval(loopTick,250)}
+function stopLoop(){clearInterval(loop.timer);loop.timer=null;loop.on=false}
+function pauseLoop(){if(loop.on&&!loop.pausedAt)loop.pausedAt=Date.now()}
+function resumeLoop(){if(loop.on&&loop.pausedAt){loop.t0+=Date.now()-loop.pausedAt;loop.pausedAt=null}}
+async function loopTick(){
+  if(!loop.on||loop.pausedAt||loop.busy||!deviceId)return;
+  if(Date.now()-loop.t0<snipMs())return;
+  loop.busy=true;
+  try{await api('/me/player/seek?position_ms='+loop.pos+'&'+devQ(),{method:'PUT'})}catch(e){}
+  loop.t0=Date.now();loop.busy=false;
 }
 function setRepeat(state){if(deviceId)api('/me/player/repeat?state='+state+'&'+devQ(),{method:'PUT'}).catch(()=>{})}
 async function pauseMusic(){if(!deviceId)return;try{await api('/me/player/pause?'+devQ(),{method:'PUT'})}catch(e){if(e.status!==403)throw e}}
@@ -821,8 +847,10 @@ async function nextSong(){
     const t=await findRandomTrack();
     markPlayed(t.id);
     step='Abspielen';
-    const pos=settings.startPos==='zufall'&&t.duration_ms>100000?randInt(30000,Math.min(60000,t.duration_ms-40000)):0;
+    const pos=startPosFor(t);
+    stopLoop();
     await playTrack(t.id,pos);
+    startLoop(pos);
     const info=trackInfo(t,yearOf(t.album.release_date));
     round=Object.assign(info,{genre:t._genre,start:Date.now(),pausedMs:0,pausedAt:null,tipsShown:0,tipHtml:[],pending:{},span:randInt(0,4)});
     const r=round;
@@ -886,14 +914,14 @@ function addTip(){
 async function togglePause(){
   if(!round)return;
   try{
-    if(round.pausedAt){await resumeMusic();round.pausedMs+=Date.now()-round.pausedAt;round.pausedAt=null}
-    else{await pauseMusic();round.pausedAt=Date.now()}
+    if(round.pausedAt){await resumeMusic();round.pausedMs+=Date.now()-round.pausedAt;round.pausedAt=null;resumeLoop()}
+    else{await pauseMusic();round.pausedAt=Date.now();pauseLoop()}
     updatePauseUi();
   }catch(e){handleErr(e)}
 }
 async function doReveal(){
   if(!round)return;
-  stopTick();
+  stopTick();stopLoop();
   if(round.pausedAt){round.pausedMs+=Date.now()-round.pausedAt;round.pausedAt=null}
   setStage('loading','Decke auf…');
   try{await Promise.race([round.yearP,sleep(6000)])}catch(e){}
@@ -942,7 +970,7 @@ function showWinner(){
 function newGame(ask){
   if(ask&&!confirm('Neues Spiel starten? Punkte und Zeitstrahl werden zurückgesetzt.'))return;
   players.forEach(p=>p.score=0);savePlayers();timeline=[];LS.set('timeline',timeline);
-  round=null;stopTick();setStage('idle');if(token&&deviceId)setRepeat('off');
+  round=null;stopTick();stopLoop();setStage('idle');if(token&&deviceId)setRepeat('off');
   renderLobby();renderScorebar();renderTimeline();toast('Neues Spiel – viel Spaß!');
 }
 let scorePid=null;
@@ -961,15 +989,23 @@ async function openDevices(){
 
 /* ----- Gescannte Karte ----- */
 let cardSt=null;
-function openCard(id,year){cardSt={id,year,info:null,playing:false};show('vCard');renderCard()}
+function openCard(id,year){stopLoop();cardSt={id,year,info:null,playing:false,t:null};show('vCard');renderCard()}
 function renderCard(){
   if(!cardSt)return;
   $('#kInfo').innerHTML=cardSt.info?revealHtml(cardSt.info,false):`<div class="disc ${cardSt.playing?'spin':''}"></div><p class="hint">Song verdeckt – erst raten, dann aufdecken.</p>`;
 }
-async function cardPlay(){try{await playTrack(cardSt.id,0);cardSt.playing=true;renderCard()}catch(e){if(e&&typeof e==='object')e.step='Abspielen';handleErr(e)}}
+async function cardPlay(){
+  try{
+    if(!cardSt.t)cardSt.t=await api('/tracks/'+cardSt.id+'?market='+MARKET);
+    const pos=cardSt.info?0:startPosFor(cardSt.t);
+    stopLoop();await playTrack(cardSt.id,pos);if(!cardSt.info)startLoop(pos);
+    cardSt.playing=true;renderCard();
+  }catch(e){if(e&&typeof e==='object')e.step='Abspielen';handleErr(e)}
+}
 async function cardReveal(){
   try{
-    const t=await api('/tracks/'+cardSt.id+'?market='+MARKET);
+    stopLoop();
+    const t=cardSt.t||await api('/tracks/'+cardSt.id+'?market='+MARKET);
     const y=cardSt.year||await verifyYear(t);
     cardSt.info=trackInfo(t,y);renderCard();if(settings.repeat)setRepeat('off');
   }catch(e){handleErr(e)}
@@ -1121,6 +1157,8 @@ function fillSettings(){
   $('#sTips').checked=settings.tips;$('#sTipStart').value=settings.tipStart;$('#sTipEvery').value=settings.tipEvery;$('#sTarget').value=settings.target;
   $('#sRepeat').checked=settings.repeat;$('#sMb').checked=settings.mb;$('#sWake').checked=settings.wake;
   $$('#sStart button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.startPos));
+  $$('#sMode button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.playMode));
+  $('#sSnip').value=settings.snipLen;$('#snipRow').hidden=settings.playMode!=='ausschnitt';
   $('#cidSet').value=clientId;$('#playedInfo').textContent=`${played.length} Songs gemerkt – damit sie wieder vorkommen dürfen`;
   $('#connInfo').textContent=token?'✓ Mit Spotify verbunden':'Nicht verbunden';
   try{$('#siteQr').innerHTML=qrSvg(BASE)}catch(e){}
@@ -1129,6 +1167,7 @@ function readSettings(){
   settings.tips=$('#sTips').checked;settings.tipStart=Math.max(0,parseInt($('#sTipStart').value)||0);
   settings.tipEvery=Math.max(3,parseInt($('#sTipEvery').value)||10);settings.target=Math.max(0,parseInt($('#sTarget').value)||0);
   settings.repeat=$('#sRepeat').checked;settings.mb=$('#sMb').checked;settings.wake=$('#sWake').checked;
+  settings.snipLen=Math.max(5,Math.min(300,parseInt($('#sSnip').value)||30));
   saveSettings();if(stage==='play'){$('#tipArea').hidden=!settings.tips;tick()}
   keepAwake(view==='vGame'||view==='vCard');
 }
@@ -1204,7 +1243,7 @@ document.addEventListener('click',async ev=>{
     case 'winContinue':closeModal($('#mWin'));break;
     case 'winNew':closeModal($('#mWin'));newGame(false);break;
     case 'kPlay':cardPlay();break;
-    case 'kPause':pauseMusic().catch(handleErr);if(cardSt){cardSt.playing=false;renderCard()}break;
+    case 'kPause':stopLoop();pauseMusic().catch(handleErr);if(cardSt){cardSt.playing=false;renderCard()}break;
     case 'kReveal':cardReveal();break;
     case 'cFromTl':{let n=0;timeline.forEach(t=>{if(!cards.some(c=>c.id===t.id)){cards.push({id:t.id,title:t.title,artist:t.artist,year:t.year});n++}});LS.set('cards',cards);renderCards();toast(n+' Karten übernommen');break}
     case 'cDraw':drawCards(parseInt($('#cNum').value)||12);break;
@@ -1221,6 +1260,7 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{if(ev.target.closest('#mSettings')&&ev.target.id!=='cidSet')readSettings()});
 $('#fameSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;pick.fame=b.dataset.fame;savePick();renderLobby()});
+$('#sMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.playMode=b.dataset.v;saveSettings();if(settings.playMode!=='ausschnitt')stopLoop();fillSettings()});
 $('#sStart').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.startPos=b.dataset.v;saveSettings();fillSettings()});
 $('#aInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();artistSearch()}});
 $('#gInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('[data-act=addGenre]').click()}});
