@@ -465,6 +465,7 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 const NOW_YEAR=new Date().getFullYear();
 const BASE=location.origin+location.pathname.replace(/index\.html?$/,'');
 const SCOPES='user-read-playback-state user-modify-playback-state';
+const MARKET='DE'; // Land für Songsuche (braucht keine extra Spotify-Berechtigung)
 const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
 const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const IOS_WEBAPP=IS_IOS&&(navigator.standalone===true||!!(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
@@ -545,6 +546,7 @@ class ApiErr extends Error{constructor(m,status,reason){super(m);this.status=sta
 function b64url(bytes){let s='';bytes.forEach(b=>s+=String.fromCharCode(b));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
 function randStr(n){const a=new Uint8Array(n);crypto.getRandomValues(a);return b64url(a).slice(0,n)}
 
+function scopeRetryOk(){try{const t=+sessionStorage.getItem('hz_scope')||0;if(Date.now()-t<600000)return false;sessionStorage.setItem('hz_scope',String(Date.now()));return true}catch(e){return false}}
 function autoOk(){try{const t=+sessionStorage.getItem('hz_auto')||0;if(Date.now()-t<120000)return false;sessionStorage.setItem('hz_auto',String(Date.now()));return true}catch(e){return false}}
 function autoLogin(){if(!token&&clientId&&SECURE&&!IOS_WEBAPP&&!LS.get('noAuto',false)&&autoOk()){toast('Verbinde mit Spotify…');setTimeout(login,700);return true}return false}
 async function login(){
@@ -604,9 +606,15 @@ function handleErr(e){
   console.error(e);let m=(e&&e.message)||String(e);
   if(e instanceof ApiErr){
     if(e.status===401){m='Spotify-Verbindung fehlt oder ist abgelaufen – bitte in den Einstellungen ⚙️ „Neu verbinden“.';if(!token&&autoLogin())return}
+    else if(e.status===403&&/scope/i.test(m)){
+      token=null;LS.del('token');
+      if(SECURE&&!IOS_WEBAPP&&clientId&&scopeRetryOk()){toast('Melde neu bei Spotify an…');setTimeout(login,700);return}
+      m='Der Spotify-Anmeldung fehlen Rechte – bitte in den Einstellungen ⚙️ „Neu verbinden“.';
+    }
     else if(e.status===403)m=e.reason==='PREMIUM_REQUIRED'?'Dafür ist Spotify Premium nötig.':'Spotify verweigert den Zugriff (403): '+m;
     else if(e.status===404&&(e.reason==='NO_ACTIVE_DEVICE'||/device/i.test(m))){m='Kein aktives Spotify-Gerät. Spotify-App öffnen, kurz einen Song starten und dann hier das Gerät wählen.';deviceId=null;openDevices()}
   }else if(e&&e.name==='TypeError')m='Netzwerkfehler – bist du online?';
+  if(e&&e.step)m=e.step+': '+m;
   toast(m,true);
 }
 
@@ -664,7 +672,7 @@ async function findRandomTrack(exclude=new Set(),usePlayed=true){
     }
     let off=randInt(0,maxOff);
     for(let b=0;b<3;b++){
-      const j=await api(`/search?type=track&market=from_token&limit=10&offset=${off}&q=${encodeURIComponent(q)}`);
+      const j=await api(`/search?type=track&market=${MARKET}&limit=10&offset=${off}&q=${encodeURIComponent(q)}`);
       const tr=j&&j.tracks;
       let items=((tr&&tr.items)||[]).filter(ok);
       if(art)items=items.filter(t=>t.artists.some(x=>x.id===art.id));
@@ -699,7 +707,7 @@ async function verifyYear(t){
   const title=baseTitle(t.name),artist=(t.artists[0]&&t.artists[0].name)||'';
   const nt=norm(title),na=norm(artist);
   try{
-    const j=await api(`/search?type=track&market=from_token&limit=10&q=${encodeURIComponent(`track:"${title.replace(/"/g,'')}" artist:"${artist.replace(/"/g,'')}"`)}`);
+    const j=await api(`/search?type=track&market=${MARKET}&limit=10&q=${encodeURIComponent(`track:"${title.replace(/"/g,'')}" artist:"${artist.replace(/"/g,'')}"`)}`);
     for(const s of (j&&j.tracks&&j.tracks.items)||[]){
       if(!s||!s.album||s.album.album_type==='compilation'||badVersion(s.name))continue;
       if(norm(baseTitle(s.name))!==nt)continue;
@@ -773,9 +781,11 @@ async function nextSong(){
   if(busy)return;
   if(!token){show('vSetup');return}
   busy=true;stopTick();setStage('loading','Suche Song…');
+  let step='Songsuche';
   try{
     const t=await findRandomTrack();
     markPlayed(t.id);
+    step='Abspielen';
     const pos=settings.startPos==='zufall'&&t.duration_ms>100000?randInt(30000,Math.min(60000,t.duration_ms-40000)):0;
     await playTrack(t.id,pos);
     const info=trackInfo(t,yearOf(t.album.release_date));
@@ -783,7 +793,7 @@ async function nextSong(){
     const r=round;
     r.yearP=verifyYear(t).then(y=>{r.year=y;return y}).catch(()=>r.year);
     setStage('play');startTick();
-  }catch(e){handleErr(e);setStage(round&&round.revealed?'reveal':'idle')}
+  }catch(e){if(e&&typeof e==='object'&&!e.step)e.step=step;handleErr(e);setStage(round&&round.revealed?'reveal':'idle')}
   finally{busy=false}
 }
 function renderPlay(){
@@ -919,10 +929,10 @@ function renderCard(){
   if(!cardSt)return;
   $('#kInfo').innerHTML=cardSt.info?revealHtml(cardSt.info,false):`<div class="disc ${cardSt.playing?'spin':''}"></div><p class="hint">Song verdeckt – erst raten, dann aufdecken.</p>`;
 }
-async function cardPlay(){try{await playTrack(cardSt.id,0);cardSt.playing=true;renderCard()}catch(e){handleErr(e)}}
+async function cardPlay(){try{await playTrack(cardSt.id,0);cardSt.playing=true;renderCard()}catch(e){if(e&&typeof e==='object')e.step='Abspielen';handleErr(e)}}
 async function cardReveal(){
   try{
-    const t=await api('/tracks/'+cardSt.id+'?market=from_token');
+    const t=await api('/tracks/'+cardSt.id+'?market='+MARKET);
     const y=cardSt.year||await verifyYear(t);
     cardSt.info=trackInfo(t,y);renderCard();if(settings.repeat)setRepeat('off');
   }catch(e){handleErr(e)}
