@@ -421,6 +421,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
   <h3>Auf anderem Gerät öffnen</h3>
   <div class="qrbox" id="siteQr"></div>
   <p class="hint" style="text-align:center">Mit der Kamera scannen. Auf dem neuen Gerät einmal „Mit Spotify verbinden“.</p>
+  <p class="hint" style="text-align:center">Version: <b class="appver"></b></p>
 </div></div>
 
 <!-- Gerät -->
@@ -471,6 +472,7 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 const NOW_YEAR=new Date().getFullYear();
 const BASE=location.origin+location.pathname.replace(/index\.html?$/,'');
 const SCOPES='user-read-playback-state user-modify-playback-state';
+const APP_VERSION='06.12.2026 · 10:10';
 const MARKET='DE'; // Land für Songsuche (braucht keine extra Spotify-Berechtigung)
 const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
 const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -659,6 +661,23 @@ async function playTrack(id,pos){
     await api('/me/player/play?'+devQ(),{method:'PUT',body});
   }
   if(settings.repeat)setRepeat('track');
+  if(pos>0)await ensurePosition(id,pos);
+}
+/* Manche Geräte (z. B. die iPhone-App) ignorieren die Startposition beim Abspielen –
+   dann warten, bis der Song läuft, und gezielt an die Stelle springen. */
+async function ensurePosition(id,pos){
+  for(let i=0;i<5;i++){
+    await sleep(400);
+    try{
+      const st=await api('/me/player?market='+MARKET);
+      const it=st&&st.item;
+      if(it&&(it.id===id||(it.linked_from&&it.linked_from.id===id))){
+        if((st.progress_ms||0)<pos-3000)await api('/me/player/seek?position_ms='+pos+'&'+devQ(),{method:'PUT'});
+        return;
+      }
+    }catch(e){break}
+  }
+  try{await api('/me/player/seek?position_ms='+pos+'&'+devQ(),{method:'PUT'})}catch(e){}
 }
 /* Ausschnitt in Schleife: nach Ablauf der Länge zurück an den Anfang des Ausschnitts springen */
 const snipMs=()=>Math.max(5,Math.min(300,+settings.snipLen||30))*1000;
@@ -669,7 +688,7 @@ function startPosFor(t){
   return pos;
 }
 const loop={on:false,pos:0,t0:0,pausedAt:null,timer:null,busy:false};
-function startLoop(pos){stopLoop();if(settings.playMode!=='ausschnitt')return;Object.assign(loop,{on:true,pos,t0:Date.now(),pausedAt:null,busy:false});loop.timer=setInterval(loopTick,250)}
+function startLoop(pos){stopLoop();if(settings.playMode!=='ausschnitt')return;Object.assign(loop,{on:true,pos,t0:Date.now(),pausedAt:null,busy:false,warned:false});loop.timer=setInterval(loopTick,250)}
 function stopLoop(){clearInterval(loop.timer);loop.timer=null;loop.on=false}
 function pauseLoop(){if(loop.on&&!loop.pausedAt)loop.pausedAt=Date.now()}
 function resumeLoop(){if(loop.on&&loop.pausedAt){loop.t0+=Date.now()-loop.pausedAt;loop.pausedAt=null}}
@@ -677,7 +696,8 @@ async function loopTick(){
   if(!loop.on||loop.pausedAt||loop.busy||!deviceId)return;
   if(Date.now()-loop.t0<snipMs())return;
   loop.busy=true;
-  try{await api('/me/player/seek?position_ms='+loop.pos+'&'+devQ(),{method:'PUT'})}catch(e){}
+  try{await api('/me/player/seek?position_ms='+loop.pos+'&'+devQ(),{method:'PUT'})}
+  catch(e){if(!loop.warned){loop.warned=true;if(e&&typeof e==='object')e.step='Wiederholung';handleErr(e)}}
   loop.t0=Date.now();loop.busy=false;
 }
 function setRepeat(state){if(deviceId)api('/me/player/repeat?state='+state+'&'+devQ(),{method:'PUT'}).catch(()=>{})}
@@ -1277,6 +1297,7 @@ function route(){
 window.addEventListener('hashchange',route);
 (async function init(){
   $$('.redir').forEach(c=>c.textContent=BASE);
+  $$('.appver').forEach(c=>c.textContent=APP_VERSION);
   $('#cidSetup').value=clientId;
   $('#httpsWarn').hidden=SECURE;
   $('#standaloneWarn').hidden=!IOS_WEBAPP;
