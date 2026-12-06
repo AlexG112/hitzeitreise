@@ -99,6 +99,9 @@ input[type=number]{width:100px}
 .ryear input{font-size:40px;width:150px;text-align:center;font-weight:900}
 .rtitle{font-size:20px;font-weight:800;line-height:1.25}
 .rartist{font-size:16px;opacity:.92;margin-top:2px}
+.revcard .hl{display:inline-block;background:rgba(255,255,255,.16);outline:2px solid var(--a3);border-radius:10px;padding:3px 10px;margin:3px 0;opacity:1}
+.revcard .dim{opacity:.7}
+.seekline{font-size:18px;font-weight:800;color:var(--a3);margin-top:4px}
 .linkbtn{background:none;border:0;color:#fff;opacity:.85;text-decoration:underline;font:13.5px inherit;cursor:pointer;padding:4px}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .ptile{position:relative;border-radius:16px;border:2px solid var(--line);background:rgba(255,255,255,.05);padding:12px 10px 10px;cursor:pointer;user-select:none;-webkit-user-select:none;text-align:left;min-height:92px}
@@ -282,6 +285,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
     </div>
     <div id="st_play" hidden>
       <div class="roundno" id="roundNo2">Runde 1</div>
+      <div class="seekline" id="seekLine"></div>
       <div class="disc spin" id="disc"></div>
       <div><span class="timer" id="timer">0:00</span><span class="eq" id="eq"><i></i><i></i><i></i><i></i></span></div>
       <div id="tipArea">
@@ -368,10 +372,12 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
     <li>Wer zuerst die Ziel-Punktzahl hat (Einstellungen), gewinnt.</li>
   </ol>
   <p>Punkte nachträglich korrigieren: oben im Spiel auf den Namen des Spielers tippen.</p>
+  <h3>🎯 Was wird gesucht?</h3>
+  <p>In den Einstellungen: <b>Interpret</b>, <b>Titel</b> oder <b>Beides</b>. Während des Songs steht oben, was gesucht ist. Die Tipps passen sich an – bei „Interpret“ wird nie der Titel verraten, bei „Titel“ nie der Interpret. Beim Aufdecken ist das Gesuchte mit 🎯 hervorgehoben.</p>
   <h3>🎧 Ausschnitt oder ganzer Song</h3>
   <p>In den Einstellungen wählbar. Standard: <b>Ausschnitt von 30 Sekunden</b> ab einer zufälligen Stelle (0:30–1:00). Der Ausschnitt wiederholt sich, bis du aufdeckst – danach läuft der Song normal weiter. Wichtig: Dafür muss diese Seite offen und der Bildschirm an bleiben (Einstellung „Bildschirm anlassen“), sonst läuft der Song einfach weiter.</p>
   <h3>💡 Tipp-Modus</h3>
-  <p>In den Einstellungen an-/ausschaltbar. Nach der Startzeit (Standard 30 s) kommt alle 10 s ein neuer Tipp: Jahrzehnt → Anfangsbuchstabe Interpret → Titel-Lücken → unscharfes Cover → Jahresspanne → mehr Buchstaben → deutlicheres Cover. Mit „💡 Tipp jetzt“ sofort den nächsten Tipp holen.</p>
+  <p>In den Einstellungen an-/ausschaltbar. Nach der Startzeit (Standard 30 s) kommt alle 10 s ein neuer Tipp: Jahrzehnt → Anfangsbuchstabe / Lücken → unscharfes Cover → Jahresspanne → mehr Buchstaben → deutlicheres Cover. Welche Tipps kommen, hängt davon ab, was gesucht ist. Mit „💡 Tipp jetzt“ sofort den nächsten Tipp holen.</p>
   <h3>🔊 Abspielgerät</h3>
   <ul>
     <li>Die Musik kommt aus deiner <b>Spotify-App</b> (auf diesem oder einem anderen Gerät, auch Bluetooth-Box, Fernseher oder Smart-Speaker mit Spotify Connect).</li>
@@ -402,6 +408,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
 <!-- Einstellungen -->
 <div class="modal" id="mSettings" hidden><div class="mbox">
   <div class="mhead"><h2>⚙️ Einstellungen</h2><button class="xbtn" data-act="close">✕</button></div>
+  <div class="setrow"><div class="t">Was wird gesucht?<small>Steuert Anzeige, Tipps und Aufdecken</small></div><div class="seg" id="sSeek" style="flex:0 0 250px"><button data-v="interpret" style="font-size:14px">Interpret</button><button data-v="titel" style="font-size:14px">Titel</button><button data-v="beides" style="font-size:14px">Beides</button></div></div>
   <div class="setrow"><div class="t">Tipp-Modus<small>Nach der Startzeit regelmäßig Tipps einblenden</small></div><label class="sw"><input type="checkbox" id="sTips"><span></span></label></div>
   <div class="setrow"><div class="t">Erster Tipp nach<small>Sekunden ab Songstart</small></div><input type="number" id="sTipStart" min="0" max="600" inputmode="numeric"></div>
   <div class="setrow"><div class="t">Danach alle<small>Sekunden ein neuer Tipp</small></div><input type="number" id="sTipEvery" min="3" max="120" inputmode="numeric"></div>
@@ -472,7 +479,7 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 const NOW_YEAR=new Date().getFullYear();
 const BASE=location.origin+location.pathname.replace(/index\.html?$/,'');
 const SCOPES='user-read-playback-state user-modify-playback-state';
-const APP_VERSION='06.12.2026 · 10:10';
+const APP_VERSION='06.12.2026 · 16:10';
 const MARKET='DE'; // Land für Songsuche (braucht keine extra Spotify-Berechtigung)
 const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
 const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -511,7 +518,7 @@ let toastT=null;
 function toast(msg,err){const t=$('#toast');t.textContent=msg;t.className='on'+(err?' err':'');clearTimeout(toastT);toastT=setTimeout(()=>t.className=err?'err':'',err?6500:3200)}
 
 /* ===================== Zustand ===================== */
-const DEFAULT_SETTINGS={v:2,tips:true,tipStart:30,tipEvery:10,target:10,startPos:'zufall',playMode:'ausschnitt',snipLen:30,repeat:true,mb:true,wake:true};
+const DEFAULT_SETTINGS={v:2,seek:'beides',tips:true,tipStart:30,tipEvery:10,target:10,startPos:'zufall',playMode:'ausschnitt',snipLen:30,repeat:true,mb:true,wake:true};
 const savedSettings=LS.get('settings',{});
 let settings=Object.assign({},DEFAULT_SETTINGS,savedSettings);
 if((savedSettings.v||1)<2){settings.v=2;settings.startPos='zufall';settings.playMode='ausschnitt';settings.snipLen=30;LS.set('settings',settings)}
@@ -838,7 +845,7 @@ function renderModeLine(){
   let t;
   if(ar.length)t='🎤 Nur: '+ar.map(a=>a.name).join(', ');
   else{const g=genrePool().map(x=>x.label);t='🎸 '+(g.length?g.join(', '):'Alle Genres')}
-  $('#modeLine').textContent=`${t} · ${yr} · ${({hits:'Große Hits',mix:'Gemischt',all:'Alles'})[pick.fame]||''}  ✎`;
+  $('#modeLine').textContent=`${t} · ${yr} · ${({hits:'Große Hits',mix:'Gemischt',all:'Alles'})[pick.fame]||''} · 🎯 ${SEEK_LABEL[settings.seek]||SEEK_LABEL.beides}  ✎`;
 }
 function renderDevice(){const d=devices.find(x=>x.id===deviceId);$('#devName').textContent=d?d.name:(devPref?'⚠️ '+devPref.name+' nicht erreichbar':'Gerät wählen')}
 function renderScorebar(){
@@ -872,7 +879,7 @@ async function nextSong(){
     await playTrack(t.id,pos);
     startLoop(pos);
     const info=trackInfo(t,yearOf(t.album.release_date));
-    round=Object.assign(info,{genre:t._genre,start:Date.now(),pausedMs:0,pausedAt:null,tipsShown:0,tipHtml:[],pending:{},span:randInt(0,4)});
+    round=Object.assign(info,{genre:t._genre,start:Date.now(),pausedMs:0,pausedAt:null,tipsShown:0,tipHtml:[],pending:{},span:randInt(0,4),seek:settings.seek});
     const r=round;
     r.yearP=verifyYear(t).then(y=>{r.year=y;return y}).catch(()=>r.year);
     setStage('play');startTick();
@@ -880,6 +887,7 @@ async function nextSong(){
   finally{busy=false}
 }
 function renderPlay(){
+  $('#seekLine').textContent='🎯 Gesucht: '+(SEEK_LABEL[(round&&round.seek)||settings.seek]||SEEK_LABEL.beides);
   $('#tipArea').hidden=!settings.tips;
   $('#tips').innerHTML=(round&&round.tipHtml||[]).slice().reverse().join('');
   updatePauseUi();tick();
@@ -898,9 +906,9 @@ function tick(){
   if(!settings.tips)return;
   const st=Math.max(0,+settings.tipStart||0),ev=Math.max(3,+settings.tipEvery||10);
   const due=e<st?0:1+Math.floor((e-st)/ev);
-  while(round.tipsShown<Math.min(due,TIPS.length))addTip();
+  while(round.tipsShown<Math.min(due,tipsOf(round).length))addTip();
   const info=$('#tipInfo');
-  if(round.tipsShown>=TIPS.length)info.textContent='💡 Alle Tipps verbraucht';
+  if(round.tipsShown>=tipsOf(round).length)info.textContent='💡 Alle Tipps verbraucht';
   else{const nextAt=st+round.tipsShown*ev;const left=Math.max(0,Math.ceil(nextAt-e));info.textContent=round.tipsShown===0&&e<st?`💡 Erster Tipp in ${left} s`:`💡 Nächster Tipp in ${left} s`}
 }
 function mask(s,show){
@@ -913,19 +921,25 @@ function mask(s,show){
   return `<span class="mask">${h}</span>`;
 }
 const coverTip=(r,blur,txt)=>r.cover?`<span class="ti">🖼️ ${txt}</span><img src="${esc(r.cover)}" style="filter:blur(${blur}px)" alt="">`:`<span class="ti">🖼️</span>Kein Cover verfügbar`;
-const TIPS=[
-  r=>`<span class="ti">📅 Jahrzehnt:</span>${decLabel(r.year)}`,
-  r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>k===0)}`,
-  r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,()=>false)}`,
-  r=>coverTip(r,22,'Cover (sehr unscharf)'),
-  r=>{const lo=r.year-r.span;return `<span class="ti">📅 Erschienen</span>zwischen ${lo} und ${lo+4}`},
-  r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>first||k%2===0)}`,
-  r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,(k,first)=>first)}`,
-  r=>coverTip(r,6,'Cover (deutlicher)'),
-];
+const SEEK_LABEL={interpret:'Interpret',titel:'Titel',beides:'Interpret & Titel'};
+const T_DEC=r=>`<span class="ti">📅 Jahrzehnt:</span>${decLabel(r.year)}`;
+const T_SPAN=r=>{const lo=r.year-r.span;return `<span class="ti">📅 Erschienen</span>zwischen ${lo} und ${lo+4}`};
+const T_COV1=r=>coverTip(r,22,'Cover (sehr unscharf)'), T_COV2=r=>coverTip(r,6,'Cover (deutlicher)');
+const T_A1=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>k===0)}`;
+const T_A2=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>first||k%2===0)}`;
+const T_A3=r=>`<span class="ti">🎤 Interpret:</span>${mask(r.mainArtist,(k,first)=>first||k%3!==2)}`;
+const T_T1=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,()=>false)}`;
+const T_T2=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,(k,first)=>first)}`;
+const T_T3=r=>`<span class="ti">🎵 Titel:</span>${mask(r.title,(k,first)=>first||k%2===0)}`;
+const TIPSETS={
+  beides:[T_DEC,T_A1,T_T1,T_COV1,T_SPAN,T_A2,T_T2,T_COV2],
+  interpret:[T_DEC,T_A1,T_COV1,T_SPAN,T_A2,T_COV2,T_A3],   // verrät nie den Titel
+  titel:[T_DEC,T_T1,T_COV1,T_SPAN,T_T2,T_COV2,T_T3],       // verrät nie den Interpreten
+};
+const tipsOf=r=>TIPSETS[(r&&r.seek)||settings.seek]||TIPSETS.beides;
 function addTip(){
-  if(!round||round.tipsShown>=TIPS.length)return;
-  const html=`<div class="tip new">${TIPS[round.tipsShown](round)}</div>`;
+  if(!round||round.tipsShown>=tipsOf(round).length)return;
+  const html=`<div class="tip new">${tipsOf(round)[round.tipsShown](round)}</div>`;
   round.tipsShown++;round.tipHtml.push(html.replace(' new',''));
   const box=$('#tips');$$('.tip.new',box).forEach(x=>x.classList.remove('new'));
   box.insertAdjacentHTML('afterbegin',html);
@@ -950,12 +964,13 @@ async function doReveal(){
   setStage('reveal');
 }
 function revealHtml(r,editable){
+  const sk=r.seek||settings.seek||'beides';
   return `<div class="revcard" style="--dc:${decColor(r.year)}">
     ${r.cover?`<img src="${esc(r.cover)}" alt="Cover">`:''}
     <div class="ryear" id="rYear">${r.year}</div>
     ${editable?`<button class="linkbtn" data-act="editYear">✎ Jahr korrigieren</button>`:''}
-    <div class="rtitle">${esc(r.title)}</div>
-    <div class="rartist">${esc(r.artist)}</div>
+    <div class="rtitle"><span class="${sk==='interpret'?'dim':'hl'}">${sk!=='interpret'?'🎯 ':''}${esc(r.title)}</span></div>
+    <div class="rartist"><span class="${sk==='titel'?'dim':'hl'}">${sk!=='titel'?'🎯 ':''}${esc(r.artist)}</span></div>
   </div>`;
 }
 function renderReveal(){
@@ -1178,6 +1193,7 @@ function fillSettings(){
   $('#sRepeat').checked=settings.repeat;$('#sMb').checked=settings.mb;$('#sWake').checked=settings.wake;
   $$('#sStart button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.startPos));
   $$('#sMode button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.playMode));
+  $$('#sSeek button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.seek));
   $('#sSnip').value=settings.snipLen;$('#snipRow').hidden=settings.playMode!=='ausschnitt';
   $('#cidSet').value=clientId;$('#playedInfo').textContent=`${played.length} Songs gemerkt – damit sie wieder vorkommen dürfen`;
   $('#connInfo').textContent=token?'✓ Mit Spotify verbunden':'Nicht verbunden';
@@ -1280,6 +1296,7 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{if(ev.target.closest('#mSettings')&&ev.target.id!=='cidSet')readSettings()});
 $('#fameSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;pick.fame=b.dataset.fame;savePick();renderLobby()});
+$('#sSeek').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.seek=b.dataset.v;saveSettings();fillSettings();if(view==='vGame')renderModeLine()});
 $('#sMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.playMode=b.dataset.v;saveSettings();if(settings.playMode!=='ausschnitt')stopLoop();fillSettings()});
 $('#sStart').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.startPos=b.dataset.v;saveSettings();fillSettings()});
 $('#aInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();artistSearch()}});
