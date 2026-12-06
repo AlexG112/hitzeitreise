@@ -61,6 +61,7 @@ input[type=number]{width:100px}
 #devName{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .scorebar{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
 .scorebar::-webkit-scrollbar{display:none}
+.modeline{color:var(--mut);font-size:14px;margin:-2px 4px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .schip{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--line);cursor:pointer;font-weight:600;color:var(--txt);font-size:15px}
 .schip i{width:10px;height:10px;border-radius:50%;display:inline-block}
 .schip b{font-size:18px;color:var(--a3)}
@@ -267,6 +268,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
     <button class="btn small" data-act="lobby">☰ Menü</button>
   </div>
   <div class="scorebar" id="scorebar"></div>
+  <div class="modeline" data-act="lobby" id="modeLine"></div>
   <div class="panel stage">
     <div id="st_idle">
       <div class="roundno" id="roundNo">Runde 1</div>
@@ -422,7 +424,7 @@ ol.steps{padding-left:22px}ol.steps li{margin-bottom:10px}
   <div class="mhead"><h2>🔊 Abspielgerät</h2><button class="xbtn" data-act="close">✕</button></div>
   <div id="devList"></div>
   <div class="actions"><button class="btn" data-act="devRefresh">↻ Aktualisieren</button><a class="btn" href="spotify:">Spotify-App öffnen</a></div>
-  <p class="hint">Kein Gerät da? Spotify-App öffnen, kurz einen beliebigen Song starten, zurückkommen und „Aktualisieren“ tippen.</p>
+  <p class="hint">Das gewählte Gerät (⭐) bleibt Standard, bis du ein anderes antippst. Fehlt es in der Liste: Spotify-App darauf öffnen, kurz einen Song starten, zurückkommen und „Aktualisieren“ tippen.</p>
 </div></div>
 
 <!-- Punkte korrigieren -->
@@ -468,6 +470,9 @@ const SCOPES='user-read-playback-state user-modify-playback-state';
 const MARKET='DE'; // Land für Songsuche (braucht keine extra Spotify-Berechtigung)
 const FIXED_CLIENT_ID='7c66968e579643e5b409d834166e0f8b';
 const IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const IS_TABLET=/iPad/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||(/Android/i.test(navigator.userAgent)&&!/Mobile/i.test(navigator.userAgent));
+const IS_MOBILE=IS_IOS||/Android/i.test(navigator.userAgent);
+const THIS_TYPE=IS_TABLET?'Tablet':'Smartphone';
 const IOS_WEBAPP=IS_IOS&&(navigator.standalone===true||!!(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
 const SECURE=location.protocol==='https:'||/^(127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const LS={
@@ -507,7 +512,8 @@ let pick=Object.assign({genres:['pop','rock'],custom:[],artists:[],from:1960,to:
 let timeline=LS.get('timeline',[]);
 let played=LS.get('played',[]); let playedSet=new Set(played);
 let cards=LS.get('cards',[]);
-let deviceId=LS.get('device',null), devices=[];
+let devPref=LS.get('devPref',null); // {id,name} – vom Nutzer gewähltes Standardgerät
+let deviceId=devPref?devPref.id:null, devices=[];
 let clientId=LS.get('clientId','')||FIXED_CLIENT_ID;
 let token=LS.get('token',null);
 let round=null, stage='idle', tickTimer=null, busy=false;
@@ -612,7 +618,7 @@ function handleErr(e){
       m='Der Spotify-Anmeldung fehlen Rechte – bitte in den Einstellungen ⚙️ „Neu verbinden“.';
     }
     else if(e.status===403)m=e.reason==='PREMIUM_REQUIRED'?'Dafür ist Spotify Premium nötig.':'Spotify verweigert den Zugriff (403): '+m;
-    else if(e.status===404&&(e.reason==='NO_ACTIVE_DEVICE'||/device/i.test(m))){m='Kein aktives Spotify-Gerät. Spotify-App öffnen, kurz einen Song starten und dann hier das Gerät wählen.';deviceId=null;openDevices()}
+    else if(e.status===404&&(e.reason==='NO_ACTIVE_DEVICE'||/device/i.test(m))){m=(devPref?`„${devPref.name}“`:(IS_MOBILE?'Dieses Gerät':'Das Abspielgerät'))+' ist bei Spotify gerade nicht erreichbar. Spotify-App kurz öffnen, dann unter 🔊 „Aktualisieren“.';deviceId=null;openDevices()}
   }else if(e&&e.name==='TypeError')m='Netzwerkfehler – bist du online?';
   if(e&&e.step)m=e.step+': '+m;
   toast(m,true);
@@ -621,7 +627,17 @@ function handleErr(e){
 /* ===================== Abspielen ===================== */
 async function loadDevices(){
   const j=await api('/me/player/devices');devices=(j&&j.devices)||[];
-  if(!devices.find(d=>d.id===deviceId)){const a=devices.find(d=>d.is_active)||devices[0];deviceId=a?a.id:null;LS.set('device',deviceId)}
+  let d=null;
+  if(devPref){
+    // nur das gewählte Standardgerät – nie automatisch auf ein anderes wechseln
+    d=devices.find(x=>x.id===devPref.id)||devices.find(x=>x.name===devPref.name)||null;
+    if(d&&d.id!==devPref.id){devPref.id=d.id;LS.set('devPref',devPref)}
+  }else if(IS_MOBILE){
+    d=devices.find(x=>x.type===THIS_TYPE)||null;   // Standard: dieses Handy/Tablet
+  }else{
+    d=devices.find(x=>x.is_active)||devices[0]||null;
+  }
+  deviceId=d?d.id:null;
   renderDevice();return devices;
 }
 const devQ=()=>'device_id='+encodeURIComponent(deviceId);
@@ -726,7 +742,7 @@ const trackInfo=(t,year)=>({id:t.id,title:cleanTitle(t.name),artist:t.artists.ma
 /* ===================== Ansichten ===================== */
 let view='';
 function show(id){view=id;$$('.view').forEach(v=>v.classList.toggle('on',v.id===id));window.scrollTo(0,0);
-  if(id==='vLobby')renderLobby();if(id==='vGame'){renderScorebar();renderTimeline();renderDevice()}if(id==='vCards')renderCards();
+  if(id==='vLobby')renderLobby();if(id==='vGame'){renderScorebar();renderTimeline();renderDevice();renderModeLine()}if(id==='vCards')renderCards();
   keepAwake(id==='vGame'||id==='vCard');}
 function openModal(id){$('#'+id).hidden=false}
 function closeModal(m){m.hidden=true;if(m.id==='mScan')stopScanner();if(m.id==='mScore'){renderScorebar()}}
@@ -747,6 +763,17 @@ function renderLobby(){
   const running=timeline.length>0||players.some(p=>p.score)||round;
   $('#startBtn').textContent=running?'▶ Spiel fortsetzen':'▶ Spiel starten';
 }
+async function autoPickArtist(){
+  const q=$('#aInput').value.trim();
+  try{
+    const j=await api(`/search?type=artist&limit=1&q=${encodeURIComponent(q)}`);
+    const a=j&&j.artists&&j.artists.items&&j.artists.items[0];
+    if(!a){toast(`Interpret „${q}“ nicht gefunden.`,true);return false}
+    pick.artists=[{id:a.id,name:a.name,img:((a.images||[]).slice(-1)[0]||{}).url||''}];savePick();
+    $('#aInput').value='';$('#aRes').innerHTML='';renderLobby();toast('🎤 '+a.name+' übernommen');
+    return true;
+  }catch(e){handleErr(e);return false}
+}
 async function artistSearch(){
   const q=$('#aInput').value.trim();if(!q)return;
   if(!token){show('vSetup');return}
@@ -759,7 +786,15 @@ async function artistSearch(){
 }
 
 /* ----- Spiel ----- */
-function renderDevice(){const d=devices.find(x=>x.id===deviceId);$('#devName').textContent=d?d.name:'Gerät wählen'}
+function renderModeLine(){
+  const ar=pick.artists||[];
+  const yr=`📅 ${Math.min(pick.from,pick.to)}–${Math.max(pick.from,pick.to)}`;
+  let t;
+  if(ar.length)t='🎤 Nur: '+ar.map(a=>a.name).join(', ');
+  else{const g=genrePool().map(x=>x.label);t='🎸 '+(g.length?g.join(', '):'Alle Genres')}
+  $('#modeLine').textContent=`${t} · ${yr} · ${({hits:'Große Hits',mix:'Gemischt',all:'Alles'})[pick.fame]||''}  ✎`;
+}
+function renderDevice(){const d=devices.find(x=>x.id===deviceId);$('#devName').textContent=d?d.name:(devPref?'⚠️ '+devPref.name+' nicht erreichbar':'Gerät wählen')}
 function renderScorebar(){
   const max=Math.max(...players.map(p=>p.score));
   $('#scorebar').innerHTML=players.map((p,i)=>`<button class="schip ${max>0&&p.score===max?'lead':''}" data-act="score" data-pid="${p.id}"><i style="background:${pcol(i)}"></i>${esc(p.name)} <b>${p.score}</b>${max>0&&p.score===max?' 👑':''}</button>`).join('');
@@ -919,7 +954,9 @@ async function openDevices(){
   openModal('mDevice');$('#devList').innerHTML='<p class="hint">Lade Geräte…</p>';
   try{await loadDevices()}catch(e){$('#devList').innerHTML='';handleErr(e);return}
   const icon=t=>({Smartphone:'📱',Computer:'💻',Speaker:'🔈',TV:'📺',Tablet:'📲',CastAudio:'📡',CastVideo:'📺',AVR:'🎛️',Automobile:'🚗'}[t]||'🔊');
-  $('#devList').innerHTML=devices.length?devices.map(d=>`<button class="dev ${d.id===deviceId?'on':''}" data-act="pickDev" data-did="${esc(d.id)}"><span style="font-size:26px">${icon(d.type)}</span><span>${esc(d.name)}<small>${esc(d.type)}${d.is_active?' · aktiv':''}</small></span></button>`).join(''):'<p class="warn">Kein Spotify-Gerät gefunden.</p>';
+  const std=d=>devPref?(d.id===devPref.id||d.name===devPref.name):d.id===deviceId;
+  const miss=!deviceId?`<p class="warn">${devPref?`Dein Standardgerät „${esc(devPref.name)}“`:(IS_MOBILE?'Dieses '+(IS_TABLET?'Tablet':'iPhone'):'Kein Gerät')} ist bei Spotify gerade nicht zu sehen. Spotify-App darauf kurz öffnen, dann „Aktualisieren“ – oder unten ein anderes Gerät wählen.</p>`:'';
+  $('#devList').innerHTML=miss+(devices.length?devices.map(d=>`<button class="dev ${d.id===deviceId?'on':''}" data-act="pickDev" data-did="${esc(d.id)}" data-dname="${esc(d.name)}"><span style="font-size:26px">${icon(d.type)}</span><span>${esc(d.name)}${std(d)?' ⭐':''}<small>${esc(d.type)}${d.is_active?' · aktiv':''}${std(d)?' · Standard':''}</small></span></button>`).join(''):'<p class="hint">Keine Spotify-Geräte gefunden.</p>');
 }
 
 /* ----- Gescannte Karte ----- */
@@ -1135,9 +1172,10 @@ document.addEventListener('click',async ev=>{
     case 'decade':pick.from=+el.dataset.a;pick.to=+el.dataset.b;savePick();renderLobby();break;
     case 'start':
       if(!token){show('vSetup');break}
+      if(!(pick.artists||[]).length&&$('#aInput').value.trim()&&!(await autoPickArtist()))break;
       players.forEach((p,i)=>{if(!p.name.trim())p.name='Spieler '+(i+1)});savePlayers();
       show('vGame');if(!round)setStage('idle');
-      loadDevices().then(d=>{if(!d.length)openDevices()}).catch(handleErr);
+      loadDevices().then(()=>{if(!deviceId)openDevices()}).catch(handleErr);
       break;
     case 'newGame':newGame(true);break;
     case 'cards':show('vCards');break;
@@ -1145,7 +1183,7 @@ document.addEventListener('click',async ev=>{
     case 'lobby':if(view==='vCard')history.replaceState(null,'',BASE);show('vLobby');break;
     case 'devices':openDevices();break;
     case 'devRefresh':openDevices();break;
-    case 'pickDev':deviceId=el.dataset.did;LS.set('device',deviceId);renderDevice();closeModal($('#mDevice'));toast('Gerät gewählt ✓');
+    case 'pickDev':deviceId=el.dataset.did;devPref={id:deviceId,name:el.dataset.dname};LS.set('devPref',devPref);renderDevice();closeModal($('#mDevice'));toast('„'+devPref.name+'“ ist jetzt Standard ✓');
       if(round&&stage==='play'&&!round.pausedAt){api('/me/player',{method:'PUT',body:{device_ids:[deviceId],play:true}}).catch(handleErr)}break;
     case 'next':nextSong();break;
     case 'skip':round=null;nextSong();break;
